@@ -1,8 +1,9 @@
 import pandas as pd
 import streamlit as st
 
-from core import config, state
-from core.schema import health_metrics, null_profile
+from core import config, state, prompts
+from core.schema import health_metrics, null_profile, schema_block
+from core.llm import generate_plan
 
 st.set_page_config(page_title=config.APP_NAME, page_icon="⌨️", layout="wide")
 state.init_state()
@@ -17,6 +18,10 @@ with st.sidebar:
         st.success("Gemini key loaded")
     else:
         st.error("GEMINI_API_KEY missing")
+
+    model = st.selectbox("Model", config.MODEL_CHOICES, index=0)
+    temp = st.slider("Determinism", 0.0, 1.0, 0.15, 0.05,
+                     help="Lower = more repeatable code generation")
 
     st.divider()
     up = st.file_uploader("Spreadsheet", type=["csv", "xlsx"])
@@ -61,9 +66,48 @@ k4.metric("Steps applied", len(st.session_state.log))
 tab_work, tab_health = st.tabs(["🎙 Workbench", "🩺 Data Health"])
 
 with tab_work:
-    st.info("Voice and AI compilation land tomorrow. Data layer is live.")
+    with st.form("command_form"):
+        st.subheader("Give the instruction")
+        cmd = st.text_area(
+            "Type it",
+            placeholder="e.g. remove duplicate rows, normalise the status column to "
+                        "title case, then add a margin column",
+            height=90,
+        )
+        go = st.form_submit_button("⚡ Compile", type="primary", use_container_width=True)
+
+    if go:
+        if not api_key:
+            st.error("No API key configured.")
+        elif not cmd.strip():
+            st.warning("Type an instruction first.")
+        else:
+            ctx = prompts.build_context(
+                cmd, schema_block(df),
+                [s["label"] for s in st.session_state.log],
+                has_audio=False,
+            )
+            with st.spinner("Compiling…"):
+                try:
+                    plan = generate_plan(api_key, model, prompts.SYSTEM_PROMPT,
+                                         ctx, None, temp)
+                    st.session_state.pending = plan
+                    st.session_state.error = None
+                except Exception as e:
+                    st.session_state.pending = None
+                    st.session_state.error = f"{type(e).__name__}: {e}"
+
+    if st.session_state.error:
+        st.error(st.session_state.error)
+
+    if st.session_state.pending is not None:
+        st.divider()
+        st.caption("Raw structured output from Gemini")
+        st.json(st.session_state.pending.model_dump())
+
+    st.divider()
     st.caption("Current sheet")
-    st.dataframe(df.head(config.PREVIEW_ROWS), use_container_width=True, height=420)
+    st.dataframe(df.head(config.PREVIEW_ROWS), use_container_width=True, height=320)
 
 with tab_health:
     c1, c2 = st.columns([2, 1])
