@@ -90,24 +90,27 @@ with tab_work:
                         "title case, then add a margin column",
             height=90,
         )
+        audio = st.audio_input("…or say it")
         go = st.form_submit_button("⚡ Compile", type="primary",
                                    use_container_width=True)
 
     if go:
+        audio_bytes = audio.getvalue() if audio is not None else None
         if not api_key:
             st.error("No API key configured.")
-        elif not cmd.strip():
-            st.warning("Type an instruction first.")
+        elif not cmd.strip() and audio_bytes is None:
+            st.warning("Type an instruction or record one.")
         else:
             ctx = prompts.build_context(
                 cmd, schema_block(df),
                 [s["label"] for s in st.session_state.log],
-                has_audio=False,
+                has_audio=audio_bytes is not None,
             )
-            with st.spinner("Compiling…"):
+            with st.spinner("Transcribing and compiling…" if audio_bytes
+                            else "Compiling…"):
                 try:
                     plan = generate_plan(api_key, model, prompts.SYSTEM_PROMPT,
-                                         ctx, None, temp)
+                                         ctx, audio_bytes, temp)
                     st.session_state.pending = plan
                     st.session_state.error = None
                     st.session_state.pending_preview = None
