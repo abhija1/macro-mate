@@ -4,9 +4,12 @@ import streamlit as st
 from core import config, state, prompts
 from core.schema import health_metrics, null_profile, schema_block
 from core.llm import generate_plan
+from core.executor import run_transform, diff_report, UnsafeCodeError
 
 st.set_page_config(page_title=config.APP_NAME, page_icon="⌨️", layout="wide")
 state.init_state()
+
+RISK_COLOR = {"low": "🟢", "medium": "🟡", "high": "🔴"}
 
 # ── sidebar ──────────────────────────────────────────────
 with st.sidebar:
@@ -27,18 +30,30 @@ with st.sidebar:
     up = st.file_uploader("Spreadsheet", type=["csv", "xlsx"])
 
     if up is not None and st.session_state.file_name != up.name:
-        df = pd.read_csv(up) if up.name.endswith(".csv") else pd.read_excel(up)
-        st.session_state.df = df
-        st.session_state.df_original = df.copy()
+        _df = pd.read_csv(up) if up.name.endswith(".csv") else pd.read_excel(up)
+        st.session_state.df = _df
+        st.session_state.df_original = _df.copy()
         st.session_state.file_name = up.name
         st.session_state.undo_stack = []
         st.session_state.log = []
+        st.session_state.pending = None
+        st.session_state.pending_preview = None
+        st.session_state.error = None
         st.rerun()
 
     if st.session_state.df is not None:
         st.divider()
         st.caption(f"**{st.session_state.file_name}**")
-        st.button("⟲ Reset sheet", use_container_width=True, on_click=state.reset_all)
+
+        c1, c2 = st.columns(2)
+        c1.button("↩ Undo", use_container_width=True,
+                  disabled=not st.session_state.undo_stack, on_click=state.undo)
+        c2.button("⟲ Reset", use_container_width=True, on_click=state.reset_all)
+
+        if st.session_state.log:
+            st.caption("Macro steps")
+            for i, s in enumerate(st.session_state.log, 1):
+                st.write(f"{RISK_COLOR.get(s['risk'], '⚪')} `{i}` {s['label']}")
 
 # ── landing ──────────────────────────────────────────────
 if st.session_state.df is None:
@@ -65,6 +80,7 @@ k4.metric("Steps applied", len(st.session_state.log))
 
 tab_work, tab_health = st.tabs(["🎙 Workbench", "🩺 Data Health"])
 
+# ── workbench ────────────────────────────────────────────
 with tab_work:
     with st.form("command_form"):
         st.subheader("Give the instruction")
@@ -74,7 +90,8 @@ with tab_work:
                         "title case, then add a margin column",
             height=90,
         )
-        go = st.form_submit_button("⚡ Compile", type="primary", use_container_width=True)
+        go = st.form_submit_button("⚡ Compile", type="primary",
+                                   use_container_width=True)
 
     if go:
         if not api_key:
@@ -93,22 +110,80 @@ with tab_work:
                                          ctx, None, temp)
                     st.session_state.pending = plan
                     st.session_state.error = None
+                    st.session_state.pending_preview = None
+                    st.session_state.pending_diff = None
+                    if not plan.clarification_needed:
+                        prev = run_transform(df, plan.pandas_code)
+                        st.session_state.pending_preview = prev
+                        st.session_state.pending_diff = diff_report(df, prev)
+                except UnsafeCodeError as e:
+                    st.session_state.error = f"Security gate blocked this code — {e}"
+                except RuntimeError as e:
+                    st.session_state.error = f"Execution failed — {e}"
                 except Exception as e:
-                    st.session_state.pending = None
                     st.session_state.error = f"{type(e).__name__}: {e}"
 
     if st.session_state.error:
         st.error(st.session_state.error)
 
-    if st.session_state.pending is not None:
+    plan = st.session_state.pending
+    if plan is not None:
         st.divider()
-        st.caption("Raw structured output from Gemini")
-        st.json(st.session_state.pending.model_dump())
+        st.caption("Heard")
+        st.markdown(f"> {plan.understood_command}")
+
+        if plan.clarification_needed:
+            st.warning(f"**Need one clarification:** {plan.clarification_question}")
+
+        elif st.session_state.pending_preview is not None:
+            d = st.session_state.pending_diff
+            st.markdown(
+                f"{RISK_COLOR.get(plan.risk, '⚪')} **{plan.operation_label}** "
+                f"· risk `{plan.risk}` "
+                f"· touches `{', '.join(plan.columns_touched) or '—'}`"
+            )
+            st.info(plan.explanation)
+
+            a, b = st.columns(2)
+            with a:
+                st.caption(f"Before — {d['rows_before']:,} × {d['cols_before']}")
+                st.dataframe(df.head(config.PREVIEW_ROWS),
+                             use_container_width=True, height=320)
+            with b:
+                st.caption(f"After — {d['rows_after']:,} × {d['cols_after']} · editable")
+                st.data_editor(
+                    st.session_state.pending_preview.head(config.PREVIEW_ROWS),
+                    use_container_width=True, height=320, num_rows="dynamic",
+                    key="preview_editor",
+                )
+
+            e1, e2, e3 = st.columns(3)
+            e1.metric("Row change", f"{d['row_delta']:+,}")
+            e2.metric("Column change", f"{d['col_delta']:+d}")
+            e3.metric("Cells rewritten",
+                      "n/a" if d["cells_changed"] is None else f"{d['cells_changed']:,}")
+
+            with st.expander("Generated pandas"):
+                st.code(plan.pandas_code, language="python")
+            with st.expander("Equivalent Excel VBA"):
+                st.code(plan.vba_code or "' no VBA equivalent", language="vbnet")
+
+            ap, dis = st.columns([2, 1])
+            if ap.button("✅ Apply to sheet", type="primary",
+                         use_container_width=True):
+                state.commit(st.session_state.pending_preview, plan,
+                             st.session_state.pending_diff)
+                st.rerun()
+            if dis.button("✕ Discard", use_container_width=True):
+                st.session_state.pending = None
+                st.session_state.pending_preview = None
+                st.rerun()
 
     st.divider()
     st.caption("Current sheet")
     st.dataframe(df.head(config.PREVIEW_ROWS), use_container_width=True, height=320)
 
+# ── data health ──────────────────────────────────────────
 with tab_health:
     c1, c2 = st.columns([2, 1])
     with c1:

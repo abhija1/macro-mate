@@ -4,8 +4,8 @@ import streamlit as st
 APP_NAME = "MacroMate"
 TAGLINE = "speak the change, ship the macro"
 
-DEFAULT_MODEL = "gemini-flash-latest"
-MODEL_CHOICES = ["gemini-flash-latest", "gemini-3-flash-preview", "gemini-2.5-flash"]
+DEFAULT_MODEL = "gemini-3.6-flash"
+MODEL_CHOICES = ["gemini-3.6-flash", "gemini-3-flash-preview", "gemini-flash-latest"]
 
 MAX_UNDO = 15
 PREVIEW_ROWS = 250

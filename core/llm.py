@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+from google.genai import errors as genai_errors
 import streamlit as st
 from google import genai
 from google.genai import types
@@ -32,16 +34,29 @@ def generate_plan(api_key: str, model: str, system_prompt: str, context: str,
     if audio_bytes:
         parts.append(types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"))
 
-    resp = client.models.generate_content(
-        model=model,
-        contents=[types.Content(role="user", parts=parts)],
-        config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            temperature=temperature,
-            response_mime_type="application/json",
-            response_schema=MacroPlan,
-        ),
+    cfg = types.GenerateContentConfig(
+        system_instruction=system_prompt,
+        temperature=temperature,
+        response_mime_type="application/json",
+        response_schema=MacroPlan,
     )
+
+    last_err = None
+    for attempt in range(4):
+        try:
+            resp = client.models.generate_content(
+                model=model,
+                contents=[types.Content(role="user", parts=parts)],
+                config=cfg,
+            )
+            break
+        except genai_errors.ServerError as e:
+            last_err = e
+            time.sleep(1.5 * (2 ** attempt))
+    else:
+        raise RuntimeError(
+            f"Gemini is overloaded after 4 attempts. Try another model. ({last_err})"
+        )
 
     if getattr(resp, "parsed", None) is not None:
         return resp.parsed
