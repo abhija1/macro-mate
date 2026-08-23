@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from core import config, state, prompts
+from core import config, state, prompts, exporter
 from core.schema import health_metrics, null_profile, schema_block
 from core.llm import generate_plan
 from core.executor import run_transform, diff_report, UnsafeCodeError
@@ -78,7 +78,9 @@ k3.metric("Missing cells", f"{m['nulls']:,}",
           delta=m["nulls"] - base["nulls"], delta_color="inverse")
 k4.metric("Steps applied", len(st.session_state.log))
 
-tab_work, tab_health = st.tabs(["🎙 Workbench", "🩺 Data Health"])
+tab_work, tab_health, tab_vault = st.tabs(
+    ["🎙 Workbench", "🩺 Data Health", "📦 Macro Vault"]
+)
 
 # ── workbench ────────────────────────────────────────────
 with tab_work:
@@ -208,3 +210,50 @@ with tab_health:
         }),
         use_container_width=True, hide_index=True,
     )
+
+# ── macro vault ──────────────────────────────────────────
+with tab_vault:
+    if not st.session_state.log:
+        st.info(
+            "Apply a step and your reusable macro starts building here. "
+            "Every command you approve becomes a line in a downloadable "
+            "Python script and Excel VBA module."
+        )
+    else:
+        st.subheader(f"{len(st.session_state.log)}-step macro")
+        st.caption(
+            "This session compiled into artifacts you can run again on next "
+            "month's file — no app required."
+        )
+
+        for i, s in enumerate(st.session_state.log, 1):
+            with st.expander(f"{i}. {s['label']}  ·  {s['risk']} risk"):
+                st.caption(f"Command: {s['command']}")
+                st.write(s["explanation"])
+                st.code(s["pandas"], language="python")
+
+        st.divider()
+        d1, d2, d3 = st.columns(3)
+
+        d1.download_button(
+            "⬇ Python script",
+            exporter.build_python_script(st.session_state.file_name,
+                                         st.session_state.log),
+            "macromate_pipeline.py",
+            mime="text/x-python",
+            use_container_width=True,
+        )
+        d2.download_button(
+            "⬇ VBA module",
+            exporter.build_vba_module(st.session_state.log),
+            "MacroMate.bas",
+            mime="text/plain",
+            use_container_width=True,
+        )
+        d3.download_button(
+            "⬇ Cleaned XLSX",
+            exporter.to_excel_bytes(df),
+            "macromate_cleaned.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
