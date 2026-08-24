@@ -182,6 +182,6 @@ Built by **Abhijai Dagar** · B.Tech, Delhi Technological University
 
 MirAI School of Technology Capstone — Problem #16, Voice-Activated Excel Macro Builder
 
-[Live app](https://macro-mate.streamlit.app/) · [LinkedIn](https://www.linkedin.com/in/abhijai-dagar-b11a25334)
+[Live app](https://macro-mate.streamlit.app/) · [LinkedIn](https://www.linkedin.com/in/abhijai-dagar-b11a25334) · [Project post](https://www.linkedin.com/posts/abhijai-dagar-b11a25334_streamlit-geminiai-python-activity-7497720289661775873-YAp5)
 
 </div>
